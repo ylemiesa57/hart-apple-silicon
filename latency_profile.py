@@ -57,7 +57,7 @@ def main(args):
     if args.use_ema:
         ema_model = copy.deepcopy(model)
         ema_model.load_state_dict(
-            torch.load(os.path.join(args.model_path, "ema_model.bin"))
+            torch.load(os.path.join(args.model_path, "ema_model.bin"), map_location="cpu")
         )
 
     text_tokenizer = AutoTokenizer.from_pretrained(args.text_model_path)

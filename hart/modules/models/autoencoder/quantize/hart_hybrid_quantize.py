@@ -7,6 +7,8 @@ import torch.nn as nn
 from torch import distributed as tdist
 from torch.nn import functional as F
 
+from hart.modules.networks.utils import area_interpolate
+
 from hart.modules.models.autoencoder.quantize.var_quantize_multiple_res import (
     VectorQuantizer2 as VARQuantizer,
 )
@@ -50,7 +52,7 @@ class HARTHybridQuantizer(VARQuantizer):
                 # find the nearest embedding
                 if self.using_znorm:
                     rest_NC = (
-                        F.interpolate(f_rest, size=(pn, pn), mode="area")
+                        area_interpolate(f_rest, size=(pn, pn))
                         .permute(0, 2, 3, 1)
                         .reshape(-1, C)
                         if (si != SN - 1)
@@ -63,7 +65,7 @@ class HARTHybridQuantizer(VARQuantizer):
                     )
                 else:
                     rest_NC = (
-                        F.interpolate(f_rest, size=(pn, pn), mode="area")
+                        area_interpolate(f_rest, size=(pn, pn))
                         .permute(0, 2, 3, 1)
                         .reshape(-1, C)
                     )
@@ -141,7 +143,7 @@ class HARTHybridQuantizer(VARQuantizer):
         SN = len(patch_hws)
         for si, (ph, pw) in enumerate(patch_hws):
             z_NC = (
-                F.interpolate(f_rest, size=(ph, pw), mode="area")
+                area_interpolate(f_rest, size=(ph, pw))
                 .permute(0, 2, 3, 1)
                 .reshape(-1, C)
                 if (si != SN - 1)
@@ -196,11 +198,7 @@ class HARTHybridQuantizer(VARQuantizer):
                 F.interpolate(h_BChw, size=(HW, HW), mode="bicubic")
             )  # conv after upsample
             f_hat.add_(h)
-            return f_hat, F.interpolate(
-                f_hat,
-                size=(patch_nums[si + 1], patch_nums[si + 1]),
-                mode="area",
-            )
+            return f_hat, area_interpolate(f_hat, size=(patch_nums[si + 1], patch_nums[si + 1]))
         else:
             h = h_BChw
             f_hat.add_(h)

@@ -12,6 +12,34 @@
 
 We introduce Hybrid Autoregressive Transformer (HART), an autoregressive (AR) visual generation model capable of directly generating 1024x1024 images, rivaling diffusion models in image generation quality. Existing AR models face limitations due to the poor image reconstruction quality of their discrete tokenizers and the prohibitive training costs associated with generating 1024px images. To address these challenges, we present the hybrid tokenizer, which decomposes the continuous latents from the autoencoder into two components: discrete tokens representing the big picture and continuous tokens representing the residual components that cannot be represented by the discrete tokens. The discrete component is modeled by a scalable-resolution discrete AR model, while the continuous component is learned with a lightweight residual diffusion module with only 37M parameters. Compared with the discrete-only VAR tokenizer, our hybrid approach improves reconstruction FID from **2.11** to **0.30** on MJHQ-30K, leading to a **31%** generation FID improvement from **7.85** to **5.38**. HART also outperforms state-of-the-art diffusion models in both FID and CLIP score, with **4.5-7.7x** higher throughput and **6.9-13.4x** lower MACs.
 
+## Apple Silicon (MPS) setup
+
+This fork runs HART inference on Apple Silicon through PyTorch MPS. The CUDA kernels in `hart/kernels` are replaced by pure-PyTorch fallbacks, so **do not** install the CUDA toolkit or build `hart/kernels` (skip those steps in the CUDA setup below).
+
+```bash
+# Python 3.10 environment (conda, venv or uv all work)
+python3.10 -m venv .venv && source .venv/bin/activate
+pip install -e . "huggingface_hub[cli]"
+
+# Weights (~11 GB). ShieldGemma is gated: accept its license on Hugging Face
+# and run `hf auth login` first, or skip it with --skip_safety below.
+hf download mit-han-lab/hart-0.7b-1024px --local-dir ckpt/hart-0.7b-1024px
+hf download mit-han-lab/Qwen2-VL-1.5B-Instruct --local-dir ckpt/Qwen2-VL-1.5B-Instruct
+hf download google/shieldgemma-2b --local-dir ckpt/shieldgemma-2b   # optional
+
+# Generate (note the /llm subfolder; --device defaults to mps on a Mac)
+PYTORCH_ENABLE_MPS_FALLBACK=1 python sample.py \
+  --model_path ckpt/hart-0.7b-1024px/llm \
+  --text_model_path ckpt/Qwen2-VL-1.5B-Instruct \
+  --skip_safety \
+  --prompt "a cat sitting on a window sill" \
+  --sample_folder_dir samples/
+```
+
+Use `--shield_model_path ckpt/shieldgemma-2b` instead of `--skip_safety` to keep the prompt safety check.
+
+First verified run (Apple M5, 24 GB, torch 2.14.1): one 1024x1024 image in 39.2 s as reported by `sample.py` (cold, single run, not a benchmark), with a peak process memory footprint of 22.7 GB and no MPS-to-CPU fallback warnings.
+
 ## Setup
 
 Download the repo:

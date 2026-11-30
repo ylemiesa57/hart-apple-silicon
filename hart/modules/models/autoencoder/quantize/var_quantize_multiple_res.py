@@ -6,6 +6,8 @@ import torch.nn as nn
 from torch import distributed as tdist
 from torch.nn import functional as F
 
+from hart.modules.networks.utils import area_interpolate
+
 # this file only defines the VectorQuantizer2 used in VQVAE
 __all__ = [
     "VectorQuantizer2",
@@ -115,7 +117,7 @@ class VectorQuantizer2(nn.Module):
                 # find the nearest embedding
                 if self.using_znorm:
                     rest_NC = (
-                        F.interpolate(f_rest, size=(pn, pn), mode="area")
+                        area_interpolate(f_rest, size=(pn, pn))
                         .permute(0, 2, 3, 1)
                         .reshape(-1, C)
                         if (si != SN - 1)
@@ -128,7 +130,7 @@ class VectorQuantizer2(nn.Module):
                     )
                 else:
                     rest_NC = (
-                        F.interpolate(f_rest, size=(pn, pn), mode="area")
+                        area_interpolate(f_rest, size=(pn, pn))
                         .permute(0, 2, 3, 1)
                         .reshape(-1, C)
                         if (si != SN - 1)
@@ -276,7 +278,7 @@ class VectorQuantizer2(nn.Module):
             ):
                 # find the nearest embedding
                 z_NC = (
-                    F.interpolate(f_rest, size=(ph, pw), mode="area")
+                    area_interpolate(f_rest, size=(ph, pw))
                     .permute(0, 2, 3, 1)
                     .reshape(-1, C)
                     if (si != SN - 1)
@@ -354,7 +356,7 @@ class VectorQuantizer2(nn.Module):
             f_hat.add_(self.quant_resi[si / (SN - 1)](h_BChw))
             pn_next = patch_nums[si + 1]
             next_scales.append(
-                F.interpolate(f_hat, size=(pn_next, pn_next), mode="area")
+                area_interpolate(f_hat, size=(pn_next, pn_next))
                 .view(B, C, -1)
                 .transpose(1, 2)
             )
@@ -379,11 +381,7 @@ class VectorQuantizer2(nn.Module):
                 F.interpolate(h_BChw, size=(HW, HW), mode="bicubic")
             )  # conv after upsample
             f_hat.add_(h)
-            return f_hat, F.interpolate(
-                f_hat,
-                size=(patch_nums[si + 1], patch_nums[si + 1]),
-                mode="area",
-            )
+            return f_hat, area_interpolate(f_hat, size=(patch_nums[si + 1], patch_nums[si + 1]))
         else:
             h = self.quant_resi[si / (SN - 1)](h_BChw)
             f_hat.add_(h)

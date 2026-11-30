@@ -27,7 +27,7 @@ def load_partially_matched_checkpoint(model: nn.Module, resume_path: str):
     ema_checkpoint_path = os.path.join(resume_path, "ema_model.bin")
     if os.path.exists(ema_checkpoint_path):
         checkpoint_path = ema_checkpoint_path
-    checkpoint = torch.load(checkpoint_path)
+    checkpoint = torch.load(checkpoint_path, map_location="cpu")
     new_checkpoint = dict()
     for name, param in model.named_parameters():
         if name in checkpoint:

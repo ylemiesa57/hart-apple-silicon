@@ -63,7 +63,7 @@ def main(args):
     if args.use_ema:
         ema_model = copy.deepcopy(model)
         ema_model.load_state_dict(
-            torch.load(os.path.join(args.model_path, "ema_model.bin"))
+            torch.load(os.path.join(args.model_path, "ema_model.bin"), map_location="cpu")
         )
 
     text_tokenizer = AutoTokenizer.from_pretrained(args.text_model_path)
@@ -71,12 +71,13 @@ def main(args):
     text_model.eval()
     text_tokenizer_max_length = args.max_token_length
 
-    safety_checker_tokenizer = AutoTokenizer.from_pretrained(args.shield_model_path)
-    safety_checker_model = AutoModelForCausalLM.from_pretrained(
-        args.shield_model_path,
-        torch_dtype=torch.bfloat16 if device.type == "cuda" else torch.float16,
-        **({"device_map": "auto"} if device.type == "cuda" else {}),
-    ).to(device)
+    if not args.skip_safety:
+        safety_checker_tokenizer = AutoTokenizer.from_pretrained(args.shield_model_path)
+        safety_checker_model = AutoModelForCausalLM.from_pretrained(
+            args.shield_model_path,
+            torch_dtype=torch.bfloat16 if device.type == "cuda" else torch.float16,
+            **({"device_map": "auto"} if device.type == "cuda" else {}),
+        ).to(device)
 
     prompts = []
     if args.prompt:
@@ -90,7 +91,7 @@ def main(args):
         prompts = random.sample(default_prompts, 4)
 
     for idx, prompt in enumerate(prompts):
-        if safety_check.is_dangerous(
+        if not args.skip_safety and safety_check.is_dangerous(
             safety_checker_tokenizer, safety_checker_model, prompt
         ):
             prompts[idx] = random.sample(default_prompts, 1)[0]
@@ -160,6 +161,11 @@ if __name__ == "__main__":
         type=str,
         help="The path to shield model, we employ ShieldGemma-2B by default.",
         default="pretrained_models/shieldgemma-2b",
+    )
+    parser.add_argument(
+        "--skip_safety",
+        action="store_true",
+        help="Skip the ShieldGemma prompt safety check (no gated download needed).",
     )
     parser.add_argument("--prompt", type=str, help="A single prompt.", default="")
     parser.add_argument("--prompt_list", type=list[str], default=[])

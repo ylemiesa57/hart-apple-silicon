@@ -3,6 +3,21 @@ from torch import nn as nn
 from torch.nn import functional as F
 
 
+def area_interpolate(x: torch.Tensor, size) -> torch.Tensor:
+    """F.interpolate(mode="area") that works on MPS.
+
+    MPS implements area interpolation via adaptive_avg_pool2d, which only
+    supports input sizes divisible by the output size. For the other cases
+    (e.g. HART's 64 -> 21 patch schedule) compute on CPU and move back.
+    """
+    if x.device.type == "mps":
+        in_h, in_w = x.shape[-2:]
+        out_h, out_w = size
+        if in_h % out_h or in_w % out_w:
+            return F.interpolate(x.cpu(), size=size, mode="area").to(x.device)
+    return F.interpolate(x, size=size, mode="area")
+
+
 def sample_with_top_k_top_p_(
     logits_BlV: torch.Tensor,
     top_k: int = 0,

@@ -167,3 +167,7 @@ wandb/
 wandb/*
 
 __pycache__/
+
+# Local weights and outputs (Apple Silicon setup)
+ckpt/
+samples/
