@@ -5,11 +5,19 @@ from typing import Dict, Sequence
 import torch
 import transformers
 
+def _default_device():
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
 __rank, __local_rank, __world_size, __device = (
     0,
     0,
     1,
-    "cuda" if torch.cuda.is_available() else "cpu",
+    _default_device(),
 )
 
 

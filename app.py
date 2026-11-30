@@ -8,7 +8,6 @@ import uuid
 
 import gradio as gr
 import numpy as np
-import spaces
 import torch
 from PIL import Image
 from transformers import (
@@ -21,7 +20,13 @@ from transformers import (
 )
 
 from hart.modules.models.transformer import HARTForT2I
-from hart.utils import default_prompts, encode_prompts, llm_system_prompt, safety_check
+from hart.utils import (
+    default_prompts,
+    encode_prompts,
+    get_device,
+    llm_system_prompt,
+    safety_check,
+)
 
 DESCRIPTION = (
     """# HART: Efficient Visual Generation with Hybrid Autoregressive Transformer"""
@@ -37,7 +42,7 @@ MAX_IMAGE_SIZE = int(os.getenv("MAX_IMAGE_SIZE", "1024"))
 USE_TORCH_COMPILE = os.getenv("USE_TORCH_COMPILE", "0") == "1"
 ENABLE_CPU_OFFLOAD = os.getenv("ENABLE_CPU_OFFLOAD", "0") == "1"
 
-device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+device = torch.device(get_device())
 
 NUM_IMAGES_PER_PROMPT = 1
 
@@ -48,7 +53,6 @@ def randomize_seed_fn(seed: int, randomize_seed: bool) -> int:
     return seed
 
 
-@spaces.GPU(enable_queue=True)
 def generate(
     prompt: str,
     seed: int = 0,
@@ -72,7 +76,7 @@ def generate(
 
     with torch.inference_mode():
         with torch.autocast(
-            "cuda", enabled=True, dtype=torch.float16, cache_enabled=True
+            device.type, enabled=True, dtype=torch.float16, cache_enabled=True
         ):
 
             (
@@ -168,8 +172,8 @@ if __name__ == "__main__":
     safety_checker_tokenizer = AutoTokenizer.from_pretrained(args.shield_model_path)
     safety_checker_model = AutoModelForCausalLM.from_pretrained(
         args.shield_model_path,
-        device_map="auto",
-        torch_dtype=torch.bfloat16,
+        torch_dtype=torch.bfloat16 if device.type == "cuda" else torch.float16,
+        **({"device_map": "auto"} if device.type == "cuda" else {}),
     ).to(device)
 
     examples = [

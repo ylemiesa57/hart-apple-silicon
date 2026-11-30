@@ -10,6 +10,8 @@ import math
 import numpy as np
 import torch as th
 
+from hart.utils import get_device
+
 from .diffusion_utils import discretized_gaussian_log_likelihood, normal_kl
 
 
@@ -515,7 +517,7 @@ class GaussianDiffusion:
         if noise is not None:
             img = noise
         else:
-            img = th.randn(*shape).cuda()
+            img = th.randn(*shape).to(get_device())
         indices = list(range(self.num_timesteps))[::-1]
 
         if progress:
@@ -525,7 +527,7 @@ class GaussianDiffusion:
             indices = tqdm(indices)
 
         for i in indices:
-            t = th.tensor([i] * shape[0]).cuda()
+            t = th.tensor([i] * shape[0]).to(get_device())
             with th.no_grad():
                 out = self.p_sample(
                     model,
@@ -685,7 +687,7 @@ class GaussianDiffusion:
         if noise is not None:
             img = noise
         else:
-            img = th.randn(*shape).cuda()
+            img = th.randn(*shape).to(get_device())
         indices = list(range(self.num_timesteps))[::-1]
 
         if progress:
@@ -695,7 +697,7 @@ class GaussianDiffusion:
             indices = tqdm(indices)
 
         for i in indices:
-            t = th.tensor([i] * shape[0]).cuda()
+            t = th.tensor([i] * shape[0]).to(get_device())
             with th.no_grad():
                 out = self.ddim_sample(
                     model,

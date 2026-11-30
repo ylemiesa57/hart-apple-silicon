@@ -19,7 +19,13 @@ from transformers import (
 )
 
 from hart.modules.models.transformer import HARTForT2I
-from hart.utils import default_prompts, encode_prompts, llm_system_prompt, safety_check
+from hart.utils import (
+    default_prompts,
+    encode_prompts,
+    get_device,
+    llm_system_prompt,
+    safety_check,
+)
 
 
 def save_images(sample_imgs, sample_folder_dir, store_separately, prompts):
@@ -48,7 +54,7 @@ def save_images(sample_imgs, sample_folder_dir, store_separately, prompts):
 
 
 def main(args):
-    device = torch.device("cuda")
+    device = torch.device(args.device)
 
     model = AutoModel.from_pretrained(args.model_path)
     model = model.to(device)
@@ -68,8 +74,8 @@ def main(args):
     safety_checker_tokenizer = AutoTokenizer.from_pretrained(args.shield_model_path)
     safety_checker_model = AutoModelForCausalLM.from_pretrained(
         args.shield_model_path,
-        device_map="auto",
-        torch_dtype=torch.bfloat16,
+        torch_dtype=torch.bfloat16 if device.type == "cuda" else torch.float16,
+        **({"device_map": "auto"} if device.type == "cuda" else {}),
     ).to(device)
 
     prompts = []
@@ -95,7 +101,7 @@ def main(args):
     start_time = time.time()
     with torch.inference_mode():
         with torch.autocast(
-            "cuda", enabled=True, dtype=torch.float16, cache_enabled=True
+            device.type, enabled=True, dtype=torch.float16, cache_enabled=True
         ):
 
             (
@@ -157,6 +163,12 @@ if __name__ == "__main__":
     )
     parser.add_argument("--prompt", type=str, help="A single prompt.", default="")
     parser.add_argument("--prompt_list", type=list[str], default=[])
+    parser.add_argument(
+        "--device",
+        type=str,
+        default=get_device(),
+        help="Inference device, e.g. cuda, mps, or cpu.",
+    )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--use_ema", type=bool, default=True)
     parser.add_argument("--max_token_length", type=int, default=300)

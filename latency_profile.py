@@ -19,7 +19,7 @@ from transformers import (
 )
 
 from hart.modules.models.transformer import HARTForT2I
-from hart.utils import default_prompts, encode_prompts, llm_system_prompt
+from hart.utils import default_prompts, encode_prompts, get_device, llm_system_prompt
 
 
 def save_images(sample_imgs, sample_folder_dir, store_separately, prompts):
@@ -48,7 +48,7 @@ def save_images(sample_imgs, sample_folder_dir, store_separately, prompts):
 
 
 def main(args):
-    device = torch.device("cuda")
+    device = torch.device(args.device)
 
     model = AutoModel.from_pretrained(args.model_path)
     model = model.to(device)
@@ -69,7 +69,7 @@ def main(args):
 
     with torch.inference_mode():
         with torch.autocast(
-            "cuda", enabled=True, dtype=torch.float16, cache_enabled=True
+            device.type, enabled=True, dtype=torch.float16, cache_enabled=True
         ):
 
             (
@@ -153,6 +153,12 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--batch_size", type=int, help="Generation batch size", default=1
+    )
+    parser.add_argument(
+        "--device",
+        type=str,
+        default=get_device(),
+        help="Inference device, e.g. cuda, mps, or cpu.",
     )
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--use_ema", type=bool, default=True)

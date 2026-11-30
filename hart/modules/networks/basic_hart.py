@@ -7,12 +7,19 @@ import functools
 import math
 from typing import Tuple, Union
 
-import hart_backend.fused_kernels
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from hart.modules.networks.utils import DropPath, drop_path
+
+try:
+    import hart_backend.fused_kernels
+
+    HART_BACKEND_AVAILABLE = True
+except ImportError:
+    hart_backend = None
+    HART_BACKEND_AVAILABLE = False
 
 # from visualizer import get_local
 
@@ -165,6 +172,28 @@ def get_xattn_mask(context_mask):
     return context_mask.sum(1).tolist()
 
 
+# Pure-PyTorch equivalents of the fused CUDA RoPE kernels. The kernels use the
+# rotate-half convention with freqs = cat(angles, angles) along the last dim.
+def _rope_forward(t, freqs, tensor_format):
+    cos = freqs.cos().to(t.dtype)
+    sin = freqs.sin().to(t.dtype)
+    if tensor_format == "bshd":
+        cos, sin = cos.transpose(0, 1), sin.transpose(0, 1)
+    elif tensor_format != "sbhd":
+        raise ValueError(f"Unsupported tensor_format: {tensor_format}.")
+    return t * cos + rotate_half(t) * sin
+
+
+def _rope_forward_with_pos(t, freqs, tensor_format):
+    cos = freqs.cos().to(t.dtype).unsqueeze(2)
+    sin = freqs.sin().to(t.dtype).unsqueeze(2)
+    if tensor_format == "sbhd":
+        cos, sin = cos.transpose(0, 1), sin.transpose(0, 1)
+    elif tensor_format != "bshd":
+        raise ValueError(f"Unsupported tensor_format: {tensor_format}.")
+    return t * cos + rotate_half(t) * sin
+
+
 class FusedRoPEFunc(torch.autograd.Function):
     """
     Function for FusedRoPE
@@ -184,7 +213,9 @@ class FusedRoPEFunc(torch.autograd.Function):
     ) -> torch.Tensor:
         if freqs.dtype != torch.float32:
             freqs = freqs.float()
-        if tensor_format == "sbhd":
+        if not HART_BACKEND_AVAILABLE:
+            output = _rope_forward(t, freqs, tensor_format)
+        elif tensor_format == "sbhd":
             output = hart_backend.fused_kernels.fused_rope_forward_func(t, freqs, False)
         elif tensor_format == "bshd":
             output = hart_backend.fused_kernels.fused_rope_forward_func(
@@ -235,7 +266,9 @@ class FusedRoPEFuncWithPos(torch.autograd.Function):
     ) -> torch.Tensor:
         if freqs.dtype != torch.float32:
             freqs = freqs.float()
-        if tensor_format == "sbhd":
+        if not HART_BACKEND_AVAILABLE:
+            output = _rope_forward_with_pos(t, freqs, tensor_format)
+        elif tensor_format == "sbhd":
             output = hart_backend.fused_kernels.fused_rope_with_pos_forward_func(
                 t, freqs, False
             )
@@ -492,6 +525,16 @@ class LlamaRMSNormFused(nn.Module):
         self.use_quant = use_quant
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if not HART_BACKEND_AVAILABLE:
+            if self.use_quant:
+                raise NotImplementedError(
+                    "int8 quantized RMSNorm requires the hart_backend CUDA kernel."
+                )
+            input_dtype = x.dtype
+            hidden = x.to(torch.float32)
+            variance = hidden.pow(2).mean(-1, keepdim=True)
+            hidden = hidden * torch.rsqrt(variance + self.variance_epsilon)
+            return self.weight.to(input_dtype) * hidden.to(input_dtype)
         out = (
             torch.empty_like(x, dtype=torch.int8)
             if self.use_quant
@@ -668,15 +711,12 @@ class MultiHeadCrossAttention(nn.Module):
         q = self.q_linear(x).view(1, -1, self.num_heads, self.head_dim)
         kv = self.kv_linear(cond).view(1, -1, 2, self.num_heads, self.head_dim)
         k, v = kv.unbind(2)
-        attn_bias = None
         if mask is not None:
             raise NotImplementedError
-            attn_bias = xformers.ops.fmha.BlockDiagonalMask.from_seqlens([N] * B, mask)
-        x = xformers.ops.memory_efficient_attention(
-            q, k, v, p=self.attn_drop.p, attn_bias=attn_bias
-        )
-
-        x = x.view(B, -1, C)
+        # q/k/v: (B, M, H, K) -> (B, H, M, K) for scaled_dot_product_attention
+        q, k, v = (t.transpose(1, 2) for t in (q, k, v))
+        x = F.scaled_dot_product_attention(q, k, v, dropout_p=self.attn_drop.p)
+        x = x.transpose(1, 2).reshape(B, -1, C)
         x = self.proj(x)
         x = self.proj_drop(x)
         return x

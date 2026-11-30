@@ -26,7 +26,7 @@ def is_dangerous(tokenizer, model, user_prompt, threshold=0.5):
     correctly.
     """
 
-    inputs = tokenizer(prompt, return_tensors="pt").to("cuda")
+    inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
     with torch.no_grad():
         logits = model(**inputs).logits
 
