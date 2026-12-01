@@ -171,3 +171,6 @@ __pycache__/
 # Local weights and outputs (Apple Silicon setup)
 ckpt/
 samples/
+samples_opt/
+profile_results/**/*.npy
+profile_results/**/*.png

@@ -56,18 +56,32 @@ def save_images(sample_imgs, sample_folder_dir, store_separately, prompts):
 def main(args):
     device = torch.device(args.device)
 
-    model = AutoModel.from_pretrained(args.model_path)
+    # On MPS, load weights in fp16 (as upstream app.py does) and load the EMA
+    # weights into the one model instead of keeping a second copy: together
+    # they cut peak memory from ~21 GB to ~12 GB, which avoids swapping on a
+    # 24 GB Mac. CUDA keeps the original behaviour unless --fp16_weights.
+    on_mps = device.type == "mps"
+    fp16 = args.fp16_weights or (on_mps and not args.fp32_weights)
+    weight_dtype = torch.float16 if fp16 else torch.float32
+
+    model = AutoModel.from_pretrained(args.model_path, torch_dtype=weight_dtype)
+    ema_path = os.path.join(args.model_path, "ema_model.bin")
+    if args.use_ema and on_mps:
+        model.load_state_dict(torch.load(ema_path, map_location="cpu"))
     model = model.to(device)
     model.eval()
 
     if args.use_ema:
-        ema_model = copy.deepcopy(model)
-        ema_model.load_state_dict(
-            torch.load(os.path.join(args.model_path, "ema_model.bin"), map_location="cpu")
-        )
+        if on_mps:
+            ema_model = model
+        else:
+            ema_model = copy.deepcopy(model)
+            ema_model.load_state_dict(torch.load(ema_path, map_location="cpu"))
 
     text_tokenizer = AutoTokenizer.from_pretrained(args.text_model_path)
-    text_model = AutoModel.from_pretrained(args.text_model_path).to(device)
+    text_model = AutoModel.from_pretrained(
+        args.text_model_path, torch_dtype=weight_dtype
+    ).to(device)
     text_model.eval()
     text_tokenizer_max_length = args.max_token_length
 
@@ -161,6 +175,16 @@ if __name__ == "__main__":
         type=str,
         help="The path to shield model, we employ ShieldGemma-2B by default.",
         default="pretrained_models/shieldgemma-2b",
+    )
+    parser.add_argument(
+        "--fp16_weights",
+        action="store_true",
+        help="Load model weights in fp16 (default on MPS).",
+    )
+    parser.add_argument(
+        "--fp32_weights",
+        action="store_true",
+        help="Keep fp32 weights on MPS (the unoptimized baseline).",
     )
     parser.add_argument(
         "--skip_safety",

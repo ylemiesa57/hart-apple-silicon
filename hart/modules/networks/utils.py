@@ -3,18 +3,45 @@ from torch import nn as nn
 from torch.nn import functional as F
 
 
+# If True, non-divisible area interpolation on MPS runs on the GPU as two
+# matmuls with an averaging matrix; if False it round-trips through the CPU.
+AREA_INTERP_ON_GPU = True
+
+_area_matrix_cache = {}
+
+
+def _area_matrix(n_in: int, n_out: int, device) -> torch.Tensor:
+    """(n_out, n_in) matrix reproducing adaptive_avg_pool1d's bins exactly:
+    output i averages inputs [floor(i*n_in/n_out), ceil((i+1)*n_in/n_out))."""
+    key = (n_in, n_out, str(device))
+    if key not in _area_matrix_cache:
+        m = torch.zeros(n_out, n_in, dtype=torch.float32)
+        for i in range(n_out):
+            start = (i * n_in) // n_out
+            end = -((-(i + 1) * n_in) // n_out)
+            m[i, start:end] = 1.0 / (end - start)
+        _area_matrix_cache[key] = m.to(device)
+    return _area_matrix_cache[key]
+
+
 def area_interpolate(x: torch.Tensor, size) -> torch.Tensor:
     """F.interpolate(mode="area") that works on MPS.
 
     MPS implements area interpolation via adaptive_avg_pool2d, which only
-    supports input sizes divisible by the output size. For the other cases
-    (e.g. HART's 64 -> 21 patch schedule) compute on CPU and move back.
+    supports input sizes divisible by the output size. HART's patch schedule
+    hits the other case (e.g. 64 -> 21) on most AR scales.
     """
     if x.device.type == "mps":
         in_h, in_w = x.shape[-2:]
         out_h, out_w = size
         if in_h % out_h or in_w % out_w:
-            return F.interpolate(x.cpu(), size=size, mode="area").to(x.device)
+            if not AREA_INTERP_ON_GPU:
+                return F.interpolate(x.cpu(), size=size, mode="area").to(x.device)
+            with torch.autocast(device_type="mps", enabled=False):
+                a_h = _area_matrix(in_h, out_h, x.device)
+                a_w = _area_matrix(in_w, out_w, x.device)
+                out = a_h @ x.float() @ a_w.T
+            return out.to(x.dtype)
     return F.interpolate(x, size=size, mode="area")
 
 
