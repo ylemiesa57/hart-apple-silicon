@@ -4,6 +4,9 @@ This checks that the MPS port computes the same thing as the original CUDA code,
 stage by stage (proposal: "compare intermediate outputs against the CUDA
 implementation using the same inputs and weights").
 
+To create the reference, run `python compare_cuda_mps.py record ...` on an NVIDIA GPU
+with the original code (commit e28a41f); it writes `cuda_ref.pt` (~86 MB, not in git).
+
 The CUDA reference was recorded on an NVIDIA T4 with the original HART code
 (commit e28a41f), fp16 weights, EMA weights loaded into the model, cfg 4.5,
 seeds 1-4, the same 4 prompts as profile_mps.py.
@@ -22,7 +25,7 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 python compare_cuda_mps.py compare \
     --out_dir compare_results
 ```
 
-3. Send back the `compare_results/` folder:
+3. Outputs in `compare_results/`:
    - `compare_report.json`: all numbers
    - `cuda_vs_mps_0..3.png`: CUDA (left) and MPS (right), same tokens
 
