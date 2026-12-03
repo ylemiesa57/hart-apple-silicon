@@ -38,7 +38,18 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 python sample.py \
 
 Use `--shield_model_path ckpt/shieldgemma-2b` instead of `--skip_safety` to keep the prompt safety check.
 
-First verified run (Apple M5, 24 GB, torch 2.14.1): one 1024x1024 image in 39.2 s as reported by `sample.py` (cold, single run, not a benchmark), with a peak process memory footprint of 22.7 GB and no MPS-to-CPU fallback warnings.
+Gradio demo on the Mac (local only at http://127.0.0.1:7860; add `--share` for a public gradio.live link):
+
+```bash
+PYTORCH_ENABLE_MPS_FALLBACK=1 python app.py \
+  --model_path ckpt/hart-0.7b-1024px/llm \
+  --text_model_path ckpt/Qwen2-VL-1.5B-Instruct \
+  --skip_safety
+```
+
+Profiling results and optimizations: see [PROFILING.md](PROFILING.md).
+
+On an Apple M5 (24 GB, torch 2.14.1), `sample.py` generates one 1024x1024 image in 16.0 s at a 13.3 GB peak process footprint (single cold run; was 39.2 s / 22.7 GB before the fp16 and shared-EMA optimizations). Averaged numbers are in [PROFILING.md](PROFILING.md).
 
 ## Setup
 

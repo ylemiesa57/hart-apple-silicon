@@ -4,7 +4,19 @@ import argparse
 import copy
 import os
 import random
+import re
 import uuid
+
+# Fully offline demo. These must be set before `import gradio`:
+# - GRADIO_ANALYTICS_ENABLED=False turns off Gradio's usage telemetry, the IP
+#   lookup it attaches, the PyPI version check and the messaging fetch.
+# - HF_HUB_OFFLINE / TRANSFORMERS_OFFLINE stop any Hugging Face Hub request;
+#   all models load from local paths.
+# The page uses system fonts (offline_theme below) instead of Google Fonts, and
+# no public link is created unless --share is passed.
+os.environ["GRADIO_ANALYTICS_ENABLED"] = "False"
+os.environ["HF_HUB_OFFLINE"] = "1"
+os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 import gradio as gr
 import numpy as np
@@ -33,7 +45,9 @@ DESCRIPTION = (
     + """\n[\\[Paper\\]](https://arxiv.org/abs/2410.10812) [\\[Project\\]](https://hanlab.mit.edu/projects/hart) [\\[GitHub\\]](https://github.com/mit-han-lab/hart)"""
     + """\n<p>Note: We will replace unsafe prompts with a default prompt: \"A red heart.\"</p>"""
 )
-if not torch.cuda.is_available():
+if torch.backends.mps.is_available():
+    DESCRIPTION += "\n<p>Running on Apple Silicon (MPS).</p>"
+elif not torch.cuda.is_available():
     DESCRIPTION += "\n<p>Running on CPU 🥶 This demo may not work on CPU.</p>"
 
 MAX_SEED = np.iinfo(np.int32).max
@@ -45,6 +59,44 @@ ENABLE_CPU_OFFLOAD = os.getenv("ENABLE_CPU_OFFLOAD", "0") == "1"
 device = torch.device(get_device())
 
 NUM_IMAGES_PER_PROMPT = 1
+
+
+# Gradio's page template hard-codes a Google Fonts preconnect and an
+# iframe-resizer script from cdnjs (gradio/templates/frontend/index.html), so
+# the browser contacts both even with analytics off. Serve the app through a
+# thin FastAPI wrapper that strips those tags from HTML responses.
+_EXTERNAL_TAGS = re.compile(
+    rb"<link[^>]*https://fonts\.(?:googleapis|gstatic)\.com[^>]*/>"
+    rb"|<script[^>]*https://cdnjs\.cloudflare\.com[^>]*>\s*</script>",
+    re.S,
+)
+
+
+def serve_offline(blocks, port: int):
+    import uvicorn
+    from fastapi import FastAPI, Request
+    from fastapi.responses import Response
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def strip_external_tags(request: Request, call_next):
+        response = await call_next(request)
+        if not response.headers.get("content-type", "").startswith("text/html"):
+            return response
+        body = b"".join([chunk async for chunk in response.body_iterator])
+        headers = {
+            k: v for k, v in response.headers.items() if k.lower() != "content-length"
+        }
+        return Response(
+            _EXTERNAL_TAGS.sub(b"", body),
+            status_code=response.status_code,
+            headers=headers,
+        )
+
+    app = gr.mount_gradio_app(app, blocks, path="/")
+    print(f"Running offline on http://127.0.0.1:{port}")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
 def randomize_seed_fn(seed: int, randomize_seed: bool) -> int:
@@ -67,7 +119,7 @@ def generate(
     seed = int(randomize_seed_fn(seed, randomize_seed))
     generator = torch.Generator().manual_seed(seed)
 
-    if safety_check.is_dangerous(
+    if not args.skip_safety and safety_check.is_dangerous(
         safety_checker_tokenizer, safety_checker_model, prompt
     ):
         prompt = "A red heart."
@@ -151,6 +203,17 @@ if __name__ == "__main__":
         help="Turn on for more visually smooth samples.",
         default=True,
     )
+    parser.add_argument(
+        "--skip_safety",
+        action="store_true",
+        help="Skip the ShieldGemma prompt safety check (no gated download needed).",
+    )
+    parser.add_argument(
+        "--share",
+        action="store_true",
+        help="Also create a public gradio.live link (off by default).",
+    )
+    parser.add_argument("--port", type=int, default=7860)
     args = parser.parse_args()
 
     model = AutoModel.from_pretrained(args.model_path, torch_dtype=torch.float16)
@@ -169,12 +232,15 @@ if __name__ == "__main__":
     text_model.eval()
     text_tokenizer_max_length = args.max_token_length
 
-    safety_checker_tokenizer = AutoTokenizer.from_pretrained(args.shield_model_path)
-    safety_checker_model = AutoModelForCausalLM.from_pretrained(
-        args.shield_model_path,
-        torch_dtype=torch.bfloat16 if device.type == "cuda" else torch.float16,
-        **({"device_map": "auto"} if device.type == "cuda" else {}),
-    ).to(device)
+    if not args.skip_safety:
+        safety_checker_tokenizer = AutoTokenizer.from_pretrained(
+            args.shield_model_path
+        )
+        safety_checker_model = AutoModelForCausalLM.from_pretrained(
+            args.shield_model_path,
+            torch_dtype=torch.bfloat16 if device.type == "cuda" else torch.float16,
+            **({"device_map": "auto"} if device.type == "cuda" else {}),
+        ).to(device)
 
     examples = [
         "melting apple",
@@ -190,7 +256,11 @@ if __name__ == "__main__":
     .gradio-container{max-width: 560px !important}
     h1{text-align:center}
     """
-    with gr.Blocks(css=css) as demo:
+    offline_theme = gr.themes.Default(
+        font=["ui-sans-serif", "system-ui", "-apple-system", "sans-serif"],
+        font_mono=["ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
+    )
+    with gr.Blocks(css=css, theme=offline_theme, analytics_enabled=False) as demo:
         gr.Markdown(DESCRIPTION)
         gr.DuplicateButton(
             value="Duplicate Space for private use",
@@ -256,4 +326,9 @@ if __name__ == "__main__":
             api_name="run",
         )
 
-    demo.queue(max_size=20).launch(share=True)
+    demo.queue(max_size=20)
+    if args.share:
+        print("WARNING: --share sends all traffic through a public gradio.live tunnel.")
+        demo.launch(share=True, server_name="127.0.0.1", server_port=args.port)
+    else:
+        serve_offline(demo, args.port)
