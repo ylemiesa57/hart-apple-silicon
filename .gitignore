@@ -174,3 +174,7 @@ samples/
 samples_opt/
 profile_results/**/*.npy
 profile_results/**/*.png
+
+# CUDA-vs-MPS comparison: large reference and images stay local
+cuda_ref.pt
+compare_results/*.png
