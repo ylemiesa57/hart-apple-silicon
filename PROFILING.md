@@ -54,4 +54,12 @@ The 48x48 and 64x64 scales are ~53% of total time; they are the next optimizatio
 
 - One machine with other apps open (Chrome, other processes); n = 8 per config, single session.
 - MPS peak is sampled at stage boundaries, so true peaks may be higher.
-- No A100 comparison yet; no FID/CLIP measurement.
+- CUDA reference: the original code (e28a41f) on an NVIDIA T4 16 GB (A100 unavailable),
+  fp16 weights with EMA loaded into the model, same prompts/seeds: 4.66 s per 1024x1024
+  image, 9.5 GB GPU peak (`profile_cuda.py`, `profile_results/t4_original_fp16/`).
+  Colab environment: Python 3.13, torch 2.14.1+cu130, transformers 4.46.3; HART's
+  kernel `setup.py` built with C++20 and a fix for the compute-capability set index.
+- CUDA vs MPS numerics (`compare_cuda_mps.py`, `compare_results/compare_report.json`):
+  with identical sampled tokens, text-encoder cosine 0.99996, AR logits cosine
+  >= 0.99994 at all 14 scales, 98.8% top-1 token agreement, image PSNR 71.8 dB.
+- No FID/CLIP measurement yet.
