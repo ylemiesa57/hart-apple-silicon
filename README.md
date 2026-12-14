@@ -1,3 +1,5 @@
+> **HART on Apple Silicon**: MIT TinyML final project (Group 20: Emma Zheng, Samuel Manolis, Pradesh Mainali, Yaphet Lemiesa). This fork runs HART on a MacBook GPU through PyTorch MPS: 19.3 s and 13.5 GB peak memory per 1024x1024 image on a 24 GB Apple M5, 5.2x faster than our first port. See [Apple Silicon (MPS) setup](#apple-silicon-mps-setup) and [Reproduce our results](#reproduce-our-results).
+
 # HART: Efficient Visual Generation with Hybrid Autoregressive Transformer
 
 \[[Paper](https://arxiv.org/abs/2410.10812)\] \[[Demo](https://hart.mit.edu)\] \[[Project](https://hanlab.mit.edu/projects/hart)\]
@@ -48,6 +50,18 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 python app.py \
 ```
 
 Profiling results and optimizations: see [PROFILING.md](PROFILING.md).
+
+### Reproduce our results
+
+One command runs every Apple Silicon configuration from our report (initial port, each optimization alone, all three together), records peak memory and prints a summary table:
+
+```bash
+bash run_benchmarks.sh          # full run, ~30-40 min on a 24 GB M5
+QUICK=1 bash run_benchmarks.sh  # quick smoke test, 1 prompt per config
+```
+
+- CUDA reference (original code on an NVIDIA GPU): `profile_cuda.py`, results in `profile_results/t4_original_fp16/`
+- CUDA vs MPS numerical check: `compare_cuda_mps.py`, see [README_compare.md](README_compare.md); results in `compare_results/`
 
 On an Apple M5 (24 GB, torch 2.14.1), `sample.py` generates one 1024x1024 image in 16.0 s at a 13.3 GB peak process footprint (single cold run; was 39.2 s / 22.7 GB before the fp16 and shared-EMA optimizations). Averaged numbers are in [PROFILING.md](PROFILING.md).
 
